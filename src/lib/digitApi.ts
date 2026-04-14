@@ -4,6 +4,7 @@ export const DIGIT_AUTH_TOKEN_URL = '/user/oauth/token';
 let accessToken: string | null = null;
 let userUuid: string | null = null;
 let loginInFlight: Promise<string> | null = null;
+let serviceCodes: Array<{ code: string; name: string }> | null = null;
 
 type RequestInfo = {
   apiId: string;
@@ -148,6 +149,62 @@ export async function login(tenantId = 'pg.citya') {
   return loginInFlight;
 }
 
+/**
+ * Fetch all valid service codes from DIGIT MDMS
+ * Caches result for reuse
+ */
+export async function getValidServiceCodes(tenantId = 'pg.citya'): Promise<Array<{ code: string; name: string }>> {
+  // Return cached if available
+  if (serviceCodes) {
+    return serviceCodes;
+  }
+
+  if (!accessToken) {
+    await login(tenantId);
+  }
+
+  const url = `/mdms/mdms-v2/v2/_search`;
+
+  const body = {
+    RequestInfo: defaultRequestInfo('_search', accessToken ?? '', tenantId),
+    MdmsCriteria: {
+      tenantId,
+      schemaCode: 'RAINMAKER-PGR.ServiceDefs',
+      limit: 100,
+    },
+  };
+
+  try {
+    const response = await postJson<any>(url, body);
+    console.log('📋 Available service codes from MDMS:', response);
+
+    // Extract service codes from response
+    // Structure may vary, but typically ServiceDefs or similar
+    if (response.ServiceDefs) {
+      serviceCodes = response.ServiceDefs.map((svc: any) => ({
+        code: svc.code || svc.serviceCode,
+        name: svc.name,
+      }));
+    } else if (response['RAINMAKER-PGR.ServiceDefs']) {
+      serviceCodes = response['RAINMAKER-PGR.ServiceDefs'].map((svc: any) => ({
+        code: svc.code || svc.serviceCode,
+        name: svc.name,
+      }));
+    }
+
+    console.log(`✅ Found ${serviceCodes?.length || 0} valid service codes`);
+    return serviceCodes || [];
+  } catch (error) {
+    console.error('❌ Failed to fetch service codes:', error);
+    // Return fallback codes if MDMS fails
+    return [
+      { code: 'DamagedRoad', name: 'Damaged Road' },
+      { code: 'GarbageNeedsTobeCleared', name: 'Garbage Needs to be Cleared' },
+      { code: 'StreetLightNotWorking', name: 'Street Light Not Working' },
+    ];
+  }
+}
+
 export async function searchComplaints(tenantId = 'pg.citya', limit = 10) {
   if (!accessToken) {
     await login(tenantId);
@@ -193,13 +250,14 @@ export async function createStoryViaDigit(submission: any, tenantId = 'pg.citya'
   }
 
   // Map issue category to DIGIT PGR service code (must match MDMS ServiceDefs)
+  // Valid confirmed codes from DIGIT backend: StreetLightNotWorking, DamagedRoad, GarbageNeedsTobeCleared
   const serviceCodeMap: Record<string, string> = {
     roads: 'DamagedRoad',
-    water: 'WaterSupplyIssue',
+    water: 'DamagedRoad', // Fallback - water issues use general DamagedRoad
     waste: 'GarbageNeedsTobeCleared',
     streetlights: 'StreetLightNotWorking',
-    noise: 'NoiseComplaint',
-    other: 'GeneralComplaint',
+    noise: 'DamagedRoad', // Fallback
+    other: 'DamagedRoad', // Fallback
   };
 
   const serviceCode = submission.issueCategory 
