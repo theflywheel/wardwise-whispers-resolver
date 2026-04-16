@@ -1,12 +1,15 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
 import { MapContainer, TileLayer, Marker, Popup, useMapEvents, useMap, CircleMarker } from 'react-leaflet';
 import L from 'leaflet';
+import type { GeoJsonObject } from 'geojson';
 import { MapPin, Navigation, Mic, MicOff, AlertCircle, Locate, Car, Heart, Shield, Droplets, Trash2, Zap, LayoutGrid } from 'lucide-react';
 import { MapGuide } from './MapGuide';
 import { LocationCard } from './LocationCard';
 import { Happening } from '@/types/happenings';
 import { happeningsApi } from '@/lib/happeningsApi';
+import { nairobiWardsGeoJSON } from '@/lib/nairobiWards';
 import 'leaflet/dist/leaflet.css';
+import { GeoJSON } from 'react-leaflet';
 
 // Fix for default marker icons in React Leaflet
 delete (L.Icon.Default.prototype as any)._getIconUrl;
@@ -248,14 +251,93 @@ export function NairobiMap({
   const [isVoiceListening, setIsVoiceListening] = useState(false);
   const [voiceError, setVoiceError] = useState<string | null>(null);
   const [activeFilter, setActiveFilter] = useState<MapFilterId>('all');
+  const [selectedWard, setSelectedWard] = useState<string | null>(null);
+  const [hoveredWard, setHoveredWard] = useState<string | null>(null);
   const [currentLocation, setCurrentLocation] = useState<{ lat: number; lng: number }>({ 
     lat: -1.2921, 
     lng: 36.8219 
   }); // Upper Hill, Nairobi
   const mapRef = useRef<L.Map | null>(null);
   
-  // Upper Hill, Nairobi as default center
-  const nairobiCenter: [number, number] = [-1.2921, 36.8219];
+  // Nairobi city center
+  const nairobiCenter: [number, number] = [-1.2864, 36.8172];
+  const wardBoundaryStyle: L.PathOptions = {
+    color: '#FFA74F',
+    weight: 1,
+    opacity: 0.6,
+    fillColor: '#FFA74F',
+    fillOpacity: 0,
+  };
+
+  const getWardName = useCallback((feature: any): string => {
+    const properties = (feature?.properties ?? {}) as Record<string, unknown>;
+    return String(
+      properties.COUNTY_A_1 ??
+      properties.WARD_NAME ??
+      properties.name ??
+      properties.shapeName ??
+      properties.NAME_2 ??
+      'Ward'
+    );
+  }, []);
+
+  const getWardStyle = useCallback((feature: any): L.PathOptions => {
+    const wardName = getWardName(feature);
+    const isSelected = selectedWard === wardName;
+    const isHovered = hoveredWard === wardName;
+
+    if (isSelected) {
+      return {
+        color: '#FFA74F',
+        weight: 2,
+        opacity: 0.9,
+        fillColor: '#FFA74F',
+        fillOpacity: 0.55,
+      };
+    }
+
+    if (isHovered) {
+      return {
+        color: '#FFA74F',
+        weight: 1.5,
+        opacity: 0.8,
+        fillColor: '#FFA74F',
+        fillOpacity: 0.3,
+      };
+    }
+
+    return {
+      ...wardBoundaryStyle,
+      fillOpacity: 0,
+    };
+  }, [getWardName, hoveredWard, selectedWard]);
+
+  const handleWardFeature = useCallback((feature: any, layer: L.Layer) => {
+    if (!(layer instanceof L.Path)) return;
+    const wardName = getWardName(feature);
+
+    layer.on({
+      mouseover: () => {
+        if (selectedWard !== wardName) {
+          setHoveredWard(wardName);
+        }
+      },
+      mouseout: () => {
+        setHoveredWard((currentHovered) => (currentHovered === wardName ? null : currentHovered));
+      },
+      click: () => {
+        setSelectedWard(wardName);
+        setHoveredWard(null);
+      },
+    });
+  }, [getWardName, selectedWard]);
+
+  useEffect(() => {
+    const firstFeature = (nairobiWardsGeoJSON as any)?.features?.[0];
+    if (firstFeature?.properties) {
+      console.log('first ward feature properties:', firstFeature.properties);
+    }
+  }, []);
 
   useEffect(() => {
     const hasSeenGuide = localStorage.getItem('nairobi_map_guide_seen');
@@ -370,16 +452,24 @@ export function NairobiMap({
 
         <MapContainer
           center={nairobiCenter}
-          zoom={13}
+          zoom={11}
           scrollWheelZoom={true}
           style={{ height: '100%', width: '100%' }}
           whenReady={() => setIsMapReady(true)}
         >
           <TileLayer
-            attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
-            url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+            attribution='&copy; <a href="https://carto.com/attributions">CARTO</a>'
+            url="https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png"
           />
           
+          <GeoJSON
+            key={`${selectedWard ?? 'default'}-${hoveredWard ?? 'none'}`}
+            data={nairobiWardsGeoJSON as GeoJsonObject}
+            pane="overlayPane"
+            style={getWardStyle}
+            onEachFeature={handleWardFeature}
+          />
+
           <MapInteractionHandler 
             onLocationSelect={onLocationSelect} 
             mapRef={mapRef}
@@ -500,6 +590,19 @@ export function NairobiMap({
             </>
           )}
         </button>
+
+        {selectedWard && (
+          <div className="absolute top-4 right-4 z-[1000] bg-card/95 backdrop-blur-sm border border-border rounded-lg shadow-md p-3 max-w-[220px]">
+            <p className="text-xs text-muted-foreground mb-1">Selected ward</p>
+            <p className="text-sm font-semibold text-foreground">{selectedWard}</p>
+            <button
+              type="button"
+              className="mt-2 w-full rounded-md bg-primary text-primary-foreground px-3 py-1.5 text-xs font-medium hover:opacity-90 transition-opacity"
+            >
+              Report issue here
+            </button>
+          </div>
+        )}
       </div>
 
       {voiceError && (
