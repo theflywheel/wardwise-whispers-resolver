@@ -2,6 +2,7 @@
 // Designed to be swapped with real DIGIT PGR endpoints later
 
 import { Story, StorySubmission, StoryCategory, IssueCategory, TicketStatus, NAIROBI_WARDS, TicketUpdate, WorkflowHistoryItem, TicketRemark } from '@/types/story';
+import { createStoryViaDigit } from '@/lib/digitApi';
 
 // In-memory storage for mock data
 let stories: Story[] = [
@@ -205,61 +206,22 @@ const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 export const apiClient = {
   /**
    * Create a new story (maps to DIGIT PGR /_create)
+   * NOW USES REAL DIGIT API!
    */
   async createStory(submission: StorySubmission): Promise<Story> {
-    await delay(500);
-    
-    const ward = findWardByCode(submission.wardCode);
-    
-    // Convert audio blob to data URL for storage
-    let audioUrl: string | undefined;
-    if (submission.audioBlob) {
-      audioUrl = URL.createObjectURL(submission.audioBlob);
+    try {
+      // Call real DIGIT API
+      const story = await createStoryViaDigit(submission, 'pg.citya');
+      console.log('✅ Story created via DIGIT API:', story);
+      
+      // Also keep in local storage for offline fallback
+      stories = [story, ...stories];
+      
+      return story;
+    } catch (error) {
+      console.error('❌ Failed to create story via DIGIT API:', error);
+      throw error;
     }
-
-    // Convert photo files to URLs
-    let photos: string[] | undefined;
-    if (submission.photos && submission.photos.length > 0) {
-      photos = submission.photos.map(file => URL.createObjectURL(file));
-    }
-    
-    const story: Story = {
-      id: generateId(),
-      ticketId: generateTicketId(),
-      tenantId: 'ke.nairobi',
-      category: submission.category,
-      issueCategory: submission.issueCategory,
-      title: submission.title,
-      description: submission.description || '',
-      audioUrl,
-      audioBlob: submission.audioBlob,
-      audioDuration: submission.audioDuration,
-      photos,
-      lat: submission.lat || -1.29,
-      lng: submission.lng || 36.82,
-      locationDescription: submission.locationDescription,
-      wardCode: submission.wardCode,
-      wardName: ward?.name,
-      createdAt: new Date().toISOString(),
-      source: 'NAIROBI_ENGAGEMENT',
-      reporterName: submission.reporterName,
-      reporterPhone: submission.reporterPhone,
-      citizen: submission.reporterName ? { name: submission.reporterName, mobileNumber: submission.reporterPhone } : undefined,
-      serviceRating: submission.serviceRating,
-      status: 'new',
-      priority: 'MEDIUM',
-      sla: { dueInHours: 168, remaining: 168, deadline: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString() },
-      slaDeadline: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
-      history: [
-        { id: generateId(), performedBy: submission.reporterName || 'Citizen', performedByRole: 'citizen', action: 'CREATE', timestamp: new Date().toISOString(), note: 'Report submitted' }
-      ],
-      updates: [
-        { id: generateId(), message: 'Your report has been received. Thank you for helping improve Nairobi.', author: 'System', authorType: 'staff', createdAt: new Date().toISOString() }
-      ],
-    };
-    
-    stories = [story, ...stories];
-    return story;
   },
 
   /**
